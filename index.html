@@ -1,0 +1,1460 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Linux Kernel CPU &amp; Memory Monitor</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&family=Plus+Jakarta+Sans:wght@500;600;700&display=swap" rel="stylesheet" />
+  <style>
+    :root {
+      --bg: #F6F7F9;
+      --surface: #FFFFFF;
+      --surface-subtle: #F8FAFC;
+      --border: #E2E8F0;
+      --border-strong: #CBD5E1;
+      --ink: #0F172A;
+      --slate: #475569;
+      --muted: #64748B;
+
+      --cpu: #EA580C;
+      --cpu-soft: #FFF7ED;
+      --cpu-border: #FDBA74;
+
+      --mem: #0284C7;
+      --mem-soft: #F0F9FF;
+      --mem-border: #7DD3FC;
+
+      --nominal: #059669;
+      --nominal-soft: #ECFDF5;
+      --nominal-border: #A7F3D0;
+
+      --alert: #DC2626;
+      --alert-soft: #FEF2F2;
+      --alert-border: #FECACA;
+
+      --shadow: 0 1px 3px rgba(15, 23, 42, 0.05), 0 1px 2px rgba(15, 23, 42, 0.03);
+      --sans: "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+      --mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace;
+    }
+
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+
+    html, body {
+      height: 100%;
+      background: var(--bg);
+      color: var(--ink);
+      font-family: var(--sans);
+      -webkit-font-smoothing: antialiased;
+      -moz-osx-font-smoothing: grayscale;
+    }
+
+    .tabular {
+      font-family: var(--mono);
+      font-variant-numeric: tabular-nums;
+    }
+
+    .viewport-shell {
+      max-width: 1440px;
+      height: 100vh;
+      margin: 0 auto;
+      padding: 14px 20px;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+      overflow: hidden;
+    }
+
+    /* Top Header Bar */
+    .topbar {
+      flex: 0 0 auto;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      box-shadow: var(--shadow);
+      padding: 10px 16px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 14px;
+      flex-wrap: wrap;
+    }
+
+    .brand-group {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      min-width: 0;
+    }
+
+    .brand-mark {
+      width: 34px;
+      height: 34px;
+      border-radius: 8px;
+      background: var(--cpu-soft);
+      border: 1px solid var(--cpu-border);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+    }
+
+    .brand-mark svg {
+      width: 18px;
+      height: 18px;
+      stroke: var(--cpu);
+    }
+
+    .brand-text {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+
+    .brand-title {
+      font-size: 1.05rem;
+      font-weight: 700;
+      letter-spacing: -0.015em;
+      color: var(--ink);
+      line-height: 1.2;
+    }
+
+    .kernel-badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 3px 9px;
+      border-radius: 6px;
+      background: var(--surface-subtle);
+      border: 1px solid var(--border);
+      font-family: var(--mono);
+      font-size: 0.72rem;
+      font-weight: 500;
+      color: var(--slate);
+      white-space: nowrap;
+    }
+
+    .header-right {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+
+    .uptime-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 5px 11px;
+      border-radius: 8px;
+      background: var(--surface-subtle);
+      border: 1px solid var(--border);
+      font-size: 0.78rem;
+      font-weight: 500;
+      color: var(--slate);
+    }
+
+    .uptime-pill strong {
+      color: var(--ink);
+      font-weight: 600;
+    }
+
+    .status-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+      padding: 5px 12px;
+      border-radius: 8px;
+      font-size: 0.78rem;
+      font-weight: 700;
+      letter-spacing: 0.04em;
+      border: 1px solid var(--nominal-border);
+      background: var(--nominal-soft);
+      color: var(--nominal);
+      text-transform: uppercase;
+      transition: background-color 0.2s ease, border-color 0.2s ease, color 0.2s ease;
+    }
+
+    .status-pill.breach {
+      border-color: var(--alert-border);
+      background: var(--alert-soft);
+      color: var(--alert);
+    }
+
+    .status-pill.offline {
+      border-color: var(--border);
+      background: var(--surface-subtle);
+      color: var(--muted);
+    }
+
+    .status-dot {
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      background: currentColor;
+      animation: livePulse 2s ease-in-out infinite;
+    }
+
+    .status-pill.breach .status-dot {
+      animation: breachPulse 0.9s ease-in-out infinite;
+    }
+
+    @keyframes livePulse {
+      0%, 100% { opacity: 1; }
+      50% { opacity: 0.4; }
+    }
+
+    @keyframes breachPulse {
+      0%, 100% { opacity: 1; transform: scale(1.1); }
+      50% { opacity: 0.35; transform: scale(0.85); }
+    }
+
+    /* Full-Width Alert Banner */
+    .alert-banner {
+      flex: 0 0 auto;
+      display: none;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 9px 16px;
+      border-radius: 10px;
+      background: var(--alert);
+      color: #FFFFFF;
+      box-shadow: 0 2px 8px rgba(220, 38, 38, 0.22);
+    }
+
+    .alert-banner.active {
+      display: flex;
+    }
+
+    .alert-banner-main {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      min-width: 0;
+    }
+
+    .alert-banner-tag {
+      background: rgba(255, 255, 255, 0.2);
+      border: 1px solid rgba(255, 255, 255, 0.35);
+      border-radius: 5px;
+      padding: 2px 8px;
+      font-family: var(--mono);
+      font-size: 0.72rem;
+      font-weight: 600;
+      letter-spacing: 0.05em;
+      white-space: nowrap;
+    }
+
+    .alert-banner-msg {
+      font-size: 0.86rem;
+      font-weight: 600;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .alert-banner-log {
+      font-family: var(--mono);
+      font-size: 0.74rem;
+      font-weight: 500;
+      opacity: 0.95;
+      white-space: nowrap;
+    }
+
+    /* Two-Column Main Grid */
+    .main-grid {
+      flex: 1 1 auto;
+      min-height: 0;
+      display: grid;
+      grid-template-columns: 36fr 64fr;
+      gap: 12px;
+    }
+
+    .left-col,
+    .right-col {
+      min-height: 0;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      box-shadow: var(--shadow);
+      padding: 14px 16px;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      gap: 10px;
+    }
+
+    .card.breached {
+      border-color: var(--alert);
+      box-shadow: 0 0 0 1px rgba(220, 38, 38, 0.15), var(--shadow);
+    }
+
+    .left-col .card {
+      flex: 1 1 0;
+      min-height: 0;
+    }
+
+    .card-top {
+      display: flex;
+      align-items: flex-start;
+      justify-content: space-between;
+      gap: 10px;
+    }
+
+    .card-label {
+      font-size: 0.76rem;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+      color: var(--slate);
+    }
+
+    .card-formula {
+      margin-top: 2px;
+      font-family: var(--mono);
+      font-size: 0.72rem;
+      color: var(--muted);
+    }
+
+    .metric-readout {
+      font-size: 2rem;
+      font-weight: 700;
+      line-height: 1;
+      letter-spacing: -0.02em;
+    }
+
+    .metric-readout.cpu { color: var(--cpu); }
+    .metric-readout.mem { color: var(--mem); }
+    .metric-readout.breached { color: var(--alert); }
+
+    /* Progress Bar with Vertical Threshold Tick Marker */
+    .bar-wrap {
+      position: relative;
+      padding: 4px 0;
+    }
+
+    .bar-track {
+      position: relative;
+      height: 12px;
+      background: #EDF2F7;
+      border: 1px solid var(--border);
+      border-radius: 999px;
+      overflow: hidden;
+    }
+
+    .bar-fill {
+      height: 100%;
+      width: 0%;
+      border-radius: 999px;
+      transition: width 0.3s ease, background-color 0.2s ease;
+    }
+
+    .bar-fill.cpu { background: var(--cpu); }
+    .bar-fill.mem { background: var(--mem); }
+    .bar-fill.breached { background: var(--alert); }
+
+    .bar-tick {
+      position: absolute;
+      top: 0;
+      bottom: 0;
+      width: 2px;
+      background: var(--ink);
+      border-radius: 1px;
+      transform: translateX(-1px);
+      transition: left 0.2s ease;
+      pointer-events: none;
+      z-index: 2;
+    }
+
+    .bar-tick::after {
+      content: "";
+      position: absolute;
+      top: -2px;
+      left: -2px;
+      width: 6px;
+      height: 4px;
+      background: var(--ink);
+      border-radius: 1px;
+    }
+
+    .card-bottom {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+
+    .pill-group {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      flex-wrap: wrap;
+    }
+
+    .state-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      padding: 3px 9px;
+      border-radius: 999px;
+      font-size: 0.74rem;
+      font-weight: 600;
+      border: 1px solid var(--border);
+      background: var(--surface-subtle);
+      color: var(--ink);
+    }
+
+    .state-pill.ready {
+      background: var(--nominal-soft);
+      border-color: var(--nominal-border);
+      color: #065F46;
+    }
+
+    .state-pill.blocked {
+      background: var(--surface-subtle);
+      border-color: var(--border);
+      color: var(--slate);
+    }
+
+    .state-pill.blocked.active {
+      background: #FFFBEB;
+      border-color: #FCD34D;
+      color: #B45309;
+    }
+
+    .pill-dot {
+      width: 6px;
+      height: 6px;
+      border-radius: 50%;
+      background: currentColor;
+    }
+
+    .thr-meta {
+      font-size: 0.74rem;
+      color: var(--slate);
+      font-weight: 500;
+    }
+
+    .thr-meta strong {
+      color: var(--ink);
+      font-weight: 600;
+    }
+
+    /* Threshold Controls Card */
+    .controls-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+
+    .sync-badge {
+      font-family: var(--mono);
+      font-size: 0.7rem;
+      font-weight: 500;
+      color: var(--muted);
+    }
+
+    .slider-row {
+      display: flex;
+      flex-direction: column;
+      gap: 5px;
+    }
+
+    .slider-label-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-size: 0.78rem;
+      font-weight: 600;
+      color: var(--ink);
+    }
+
+    .slider-val-chip {
+      padding: 1px 7px;
+      border-radius: 5px;
+      font-size: 0.76rem;
+      font-weight: 600;
+    }
+
+    .slider-val-chip.cpu {
+      background: var(--cpu-soft);
+      color: var(--cpu);
+      border: 1px solid var(--cpu-border);
+    }
+
+    .slider-val-chip.mem {
+      background: var(--mem-soft);
+      color: var(--mem);
+      border: 1px solid var(--mem-border);
+    }
+
+    /* Custom Range Sliders */
+    input[type="range"].custom-slider {
+      -webkit-appearance: none;
+      appearance: none;
+      width: 100%;
+      height: 6px;
+      border-radius: 999px;
+      background: #E2E8F0;
+      outline: none;
+      cursor: pointer;
+    }
+
+    input[type="range"].custom-slider.cpu::-webkit-slider-thumb {
+      -webkit-appearance: none;
+      appearance: none;
+      width: 16px;
+      height: 16px;
+      border-radius: 50%;
+      background: var(--cpu);
+      border: 2px solid #FFFFFF;
+      box-shadow: 0 1px 3px rgba(15, 23, 42, 0.28);
+      cursor: pointer;
+      transition: transform 0.12s ease;
+    }
+
+    input[type="range"].custom-slider.cpu::-webkit-slider-thumb:hover {
+      transform: scale(1.12);
+    }
+
+    input[type="range"].custom-slider.cpu::-moz-range-thumb {
+      width: 16px;
+      height: 16px;
+      border-radius: 50%;
+      background: var(--cpu);
+      border: 2px solid #FFFFFF;
+      box-shadow: 0 1px 3px rgba(15, 23, 42, 0.28);
+      cursor: pointer;
+    }
+
+    input[type="range"].custom-slider.mem::-webkit-slider-thumb {
+      -webkit-appearance: none;
+      appearance: none;
+      width: 16px;
+      height: 16px;
+      border-radius: 50%;
+      background: var(--mem);
+      border: 2px solid #FFFFFF;
+      box-shadow: 0 1px 3px rgba(15, 23, 42, 0.28);
+      cursor: pointer;
+      transition: transform 0.12s ease;
+    }
+
+    input[type="range"].custom-slider.mem::-webkit-slider-thumb:hover {
+      transform: scale(1.12);
+    }
+
+    input[type="range"].custom-slider.mem::-moz-range-thumb {
+      width: 16px;
+      height: 16px;
+      border-radius: 50%;
+      background: var(--mem);
+      border: 2px solid #FFFFFF;
+      box-shadow: 0 1px 3px rgba(15, 23, 42, 0.28);
+      cursor: pointer;
+    }
+
+    .preset-row {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      padding-top: 2px;
+    }
+
+    .btn {
+      flex: 1;
+      appearance: none;
+      border-radius: 7px;
+      padding: 6px 10px;
+      font-family: var(--sans);
+      font-size: 0.76rem;
+      font-weight: 600;
+      cursor: pointer;
+      border: 1px solid var(--border);
+      background: var(--surface-subtle);
+      color: var(--ink);
+      transition: background-color 0.15s ease, border-color 0.15s ease, transform 0.08s ease;
+      white-space: nowrap;
+    }
+
+    .btn:active {
+      transform: translateY(1px);
+    }
+
+    .btn-demo {
+      background: var(--alert-soft);
+      border-color: var(--alert-border);
+      color: var(--alert);
+    }
+
+    .btn-demo:hover {
+      background: #FEE2E2;
+      border-color: #FCA5A5;
+    }
+
+    .btn-reset:hover {
+      background: #EEF2F7;
+      border-color: var(--border-strong);
+    }
+
+    /* Right Column: Chart + Table */
+    .chart-card {
+      flex: 1.35 1 0;
+      min-height: 210px;
+    }
+
+    .panel-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+
+    .panel-title {
+      font-size: 0.86rem;
+      font-weight: 700;
+      color: var(--ink);
+      letter-spacing: -0.01em;
+    }
+
+    .legend {
+      display: flex;
+      align-items: center;
+      gap: 14px;
+      flex-wrap: wrap;
+      font-size: 0.73rem;
+      font-weight: 600;
+      color: var(--slate);
+    }
+
+    .legend-item {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+    }
+
+    .swatch-solid {
+      width: 14px;
+      height: 3px;
+      border-radius: 2px;
+    }
+
+    .swatch-dashed {
+      width: 14px;
+      height: 0;
+      border-top: 2px dashed;
+    }
+
+    .chart-stage {
+      position: relative;
+      flex: 1 1 auto;
+      min-height: 150px;
+      width: 100%;
+    }
+
+    canvas#telemetryCanvas {
+      display: block;
+      width: 100%;
+      height: 100%;
+    }
+
+    .chart-tooltip {
+      position: absolute;
+      display: none;
+      pointer-events: none;
+      background: var(--surface);
+      border: 1px solid var(--border-strong);
+      border-radius: 8px;
+      padding: 7px 10px;
+      box-shadow: 0 6px 16px rgba(15, 23, 42, 0.12);
+      font-size: 0.74rem;
+      color: var(--ink);
+      z-index: 10;
+      white-space: nowrap;
+    }
+
+    .tooltip-time {
+      font-weight: 700;
+      color: var(--slate);
+      margin-bottom: 3px;
+    }
+
+    /* Recent Threshold Breaches Table */
+    .table-card {
+      flex: 0.85 0 auto;
+      min-height: 0;
+      gap: 8px;
+    }
+
+    .table-wrap {
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      overflow: hidden;
+    }
+
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 0.77rem;
+    }
+
+    thead th {
+      background: var(--surface-subtle);
+      color: var(--slate);
+      font-size: 0.69rem;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+      text-align: left;
+      padding: 7px 12px;
+      border-bottom: 1px solid var(--border);
+    }
+
+    tbody td {
+      padding: 7px 12px;
+      border-bottom: 1px solid var(--border);
+      color: var(--ink);
+      vertical-align: middle;
+    }
+
+    tbody tr:last-child td {
+      border-bottom: none;
+    }
+
+    .res-badge {
+      display: inline-block;
+      padding: 1px 7px;
+      border-radius: 5px;
+      font-family: var(--mono);
+      font-size: 0.7rem;
+      font-weight: 600;
+    }
+
+    .res-badge.cpu {
+      background: var(--cpu-soft);
+      color: var(--cpu);
+      border: 1px solid var(--cpu-border);
+    }
+
+    .res-badge.mem {
+      background: var(--mem-soft);
+      color: var(--mem);
+      border: 1px solid var(--mem-border);
+    }
+
+    .res-badge.other {
+      background: var(--alert-soft);
+      color: var(--alert);
+      border: 1px solid var(--alert-border);
+    }
+
+    .status-logged {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      font-size: 0.72rem;
+      font-weight: 600;
+      color: var(--alert);
+    }
+
+    .status-logged::before {
+      content: "";
+      width: 6px;
+      height: 6px;
+      border-radius: 50%;
+      background: var(--alert);
+    }
+
+    .empty-cell {
+      text-align: center;
+      color: var(--muted);
+      padding: 18px 12px;
+      font-size: 0.78rem;
+    }
+
+    /* Responsive fallback for narrow screens */
+    @media (max-width: 960px), (max-height: 640px) {
+      .viewport-shell {
+        height: auto;
+        min-height: 100vh;
+        overflow: visible;
+      }
+
+      .main-grid {
+        grid-template-columns: 1fr;
+      }
+
+      .chart-stage {
+        height: 240px;
+      }
+    }
+  </style>
+</head>
+<body>
+  <div class="viewport-shell">
+    <!-- Top Header Bar -->
+    <header class="topbar">
+      <div class="brand-group">
+        <div class="brand-mark" aria-hidden="true">
+          <svg viewBox="0 0 24 24" fill="none" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+            <polyline points="22 12 18 12 15 21 9 3 6 12 2 12"></polyline>
+          </svg>
+        </div>
+        <div class="brand-text">
+          <h1 class="brand-title">Linux Kernel CPU &amp; Memory Monitor</h1>
+          <span class="kernel-badge">/proc/stat · /proc/meminfo · /proc/uptime</span>
+        </div>
+      </div>
+
+      <div class="header-right">
+        <div class="uptime-pill">
+          <span>Uptime</span>
+          <strong id="uptimeVal" class="tabular">--</strong>
+        </div>
+        <div id="statusPill" class="status-pill">
+          <span class="status-dot"></span>
+          <span id="statusText">NOMINAL</span>
+        </div>
+      </div>
+    </header>
+
+    <!-- Full-Width Alert Banner -->
+    <div id="alertBanner" class="alert-banner" role="alert">
+      <div class="alert-banner-main">
+        <span class="alert-banner-tag">THRESHOLD BREACH</span>
+        <span id="alertBannerMsg" class="alert-banner-msg tabular">Resource threshold exceeded</span>
+      </div>
+      <span class="alert-banner-log">Appended to alerts.log</span>
+    </div>
+
+    <!-- Two-Column Main Grid -->
+    <main class="main-grid">
+      <!-- Left Column (~36%) -->
+      <div class="left-col">
+        <!-- 1. CPU Utilization Card -->
+        <section id="cpuCard" class="card">
+          <div class="card-top">
+            <div>
+              <div class="card-label">CPU Utilization</div>
+              <div class="card-formula">Δ(total − (idle + iowait)) / Δtotal</div>
+            </div>
+            <div id="cpuReadout" class="metric-readout cpu tabular">0.0%</div>
+          </div>
+
+          <div class="bar-wrap">
+            <div class="bar-track">
+              <div id="cpuBar" class="bar-fill cpu"></div>
+            </div>
+            <div id="cpuTick" class="bar-tick" style="left: 75%;" title="CPU Threshold"></div>
+          </div>
+
+          <div class="card-bottom">
+            <div class="pill-group">
+              <span class="state-pill ready">
+                <span class="pill-dot"></span>
+                Ready: <strong id="procsRunning" class="tabular">0</strong>
+              </span>
+              <span id="blockedPill" class="state-pill blocked">
+                <span class="pill-dot"></span>
+                Blocked: <strong id="procsBlocked" class="tabular">0</strong>
+              </span>
+            </div>
+            <span class="thr-meta">Limit <strong id="cpuLimitText" class="tabular">75%</strong></span>
+          </div>
+        </section>
+
+        <!-- 2. Memory Utilization Card -->
+        <section id="memCard" class="card">
+          <div class="card-top">
+            <div>
+              <div class="card-label">Memory Utilization</div>
+              <div class="card-formula">(MemTotal − MemAvailable) / MemTotal</div>
+            </div>
+            <div id="memReadout" class="metric-readout mem tabular">0.0%</div>
+          </div>
+
+          <div class="bar-wrap">
+            <div class="bar-track">
+              <div id="memBar" class="bar-fill mem"></div>
+            </div>
+            <div id="memTick" class="bar-tick" style="left: 75%;" title="Memory Threshold"></div>
+          </div>
+
+          <div class="card-bottom">
+            <div class="pill-group">
+              <span class="state-pill">
+                Used: <strong id="memUsedMB" class="tabular">0 MB</strong>
+              </span>
+              <span class="state-pill">
+                Total: <strong id="memTotalMB" class="tabular">0 MB</strong>
+              </span>
+            </div>
+            <span class="thr-meta">Limit <strong id="memLimitText" class="tabular">75%</strong></span>
+          </div>
+        </section>
+
+        <!-- 3. Live Threshold Controls Card -->
+        <section class="card">
+          <div class="controls-header">
+            <div class="card-label">Live Threshold Controls</div>
+            <span id="syncStatus" class="sync-badge">Synced · /api/thresholds</span>
+          </div>
+
+          <div class="slider-row">
+            <div class="slider-label-row">
+              <label for="cpuSlider">CPU Alert Threshold</label>
+              <span id="cpuSliderVal" class="slider-val-chip cpu tabular">75%</span>
+            </div>
+            <input id="cpuSlider" class="custom-slider cpu" type="range" min="1" max="100" step="1" value="75" />
+          </div>
+
+          <div class="slider-row">
+            <div class="slider-label-row">
+              <label for="memSlider">Memory Alert Threshold</label>
+              <span id="memSliderVal" class="slider-val-chip mem tabular">75%</span>
+            </div>
+            <input id="memSlider" class="custom-slider mem" type="range" min="1" max="100" step="1" value="75" />
+          </div>
+
+          <div class="preset-row">
+            <button id="btnDemoAlert" type="button" class="btn btn-demo">Demo Alert: 5%</button>
+            <button id="btnResetThr" type="button" class="btn btn-reset">Reset: 75%</button>
+          </div>
+        </section>
+      </div>
+
+      <!-- Right Column (~64%) -->
+      <div class="right-col">
+        <!-- 1. 60-Second Real-Time Telemetry Chart -->
+        <section class="card chart-card">
+          <div class="panel-head">
+            <h2 class="panel-title">60-Second Real-Time Telemetry</h2>
+            <div class="legend">
+              <span class="legend-item"><span class="swatch-solid" style="background:#EA580C;"></span>CPU %</span>
+              <span class="legend-item"><span class="swatch-solid" style="background:#0284C7;"></span>Memory %</span>
+              <span class="legend-item"><span class="swatch-dashed" style="border-color:#EA580C;"></span>CPU Limit</span>
+              <span class="legend-item"><span class="swatch-dashed" style="border-color:#0284C7;"></span>Mem Limit</span>
+            </div>
+          </div>
+          <div class="chart-stage">
+            <canvas id="telemetryCanvas"></canvas>
+            <div id="chartTooltip" class="chart-tooltip">
+              <div id="tipTime" class="tooltip-time tabular">--:--:--</div>
+              <div id="tipCPU" class="tabular" style="color:#EA580C; font-weight:600;">CPU: 0.0%</div>
+              <div id="tipMem" class="tabular" style="color:#0284C7; font-weight:600;">MEM: 0.0%</div>
+            </div>
+          </div>
+        </section>
+
+        <!-- 2. Recent Threshold Breaches (alerts.log) Table -->
+        <section class="card table-card">
+          <div class="panel-head">
+            <h2 class="panel-title">Recent Threshold Breaches (alerts.log)</h2>
+            <span id="alertCountLabel" class="sync-badge tabular">Showing latest 0 of 0</span>
+          </div>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Timestamp</th>
+                  <th>Resource</th>
+                  <th>Measured %</th>
+                  <th>Limit %</th>
+                  <th>Status</th>
+                </tr>
+              </thead>
+              <tbody id="alertsBody">
+                <tr>
+                  <td colspan="5" class="empty-cell">No threshold breaches logged yet. Use &ldquo;Demo Alert: 5%&rdquo; to test live alerting.</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </section>
+      </div>
+    </main>
+  </div>
+
+  <script>
+    (function () {
+      const el = {
+        uptimeVal: document.getElementById("uptimeVal"),
+        statusPill: document.getElementById("statusPill"),
+        statusText: document.getElementById("statusText"),
+        alertBanner: document.getElementById("alertBanner"),
+        alertBannerMsg: document.getElementById("alertBannerMsg"),
+
+        cpuCard: document.getElementById("cpuCard"),
+        cpuReadout: document.getElementById("cpuReadout"),
+        cpuBar: document.getElementById("cpuBar"),
+        cpuTick: document.getElementById("cpuTick"),
+        cpuLimitText: document.getElementById("cpuLimitText"),
+        procsRunning: document.getElementById("procsRunning"),
+        procsBlocked: document.getElementById("procsBlocked"),
+        blockedPill: document.getElementById("blockedPill"),
+
+        memCard: document.getElementById("memCard"),
+        memReadout: document.getElementById("memReadout"),
+        memBar: document.getElementById("memBar"),
+        memTick: document.getElementById("memTick"),
+        memLimitText: document.getElementById("memLimitText"),
+        memUsedMB: document.getElementById("memUsedMB"),
+        memTotalMB: document.getElementById("memTotalMB"),
+
+        cpuSlider: document.getElementById("cpuSlider"),
+        cpuSliderVal: document.getElementById("cpuSliderVal"),
+        memSlider: document.getElementById("memSlider"),
+        memSliderVal: document.getElementById("memSliderVal"),
+        syncStatus: document.getElementById("syncStatus"),
+        btnDemoAlert: document.getElementById("btnDemoAlert"),
+        btnResetThr: document.getElementById("btnResetThr"),
+
+        canvas: document.getElementById("telemetryCanvas"),
+        tooltip: document.getElementById("chartTooltip"),
+        tipTime: document.getElementById("tipTime"),
+        tipCPU: document.getElementById("tipCPU"),
+        tipMem: document.getElementById("tipMem"),
+
+        alertsBody: document.getElementById("alertsBody"),
+        alertCountLabel: document.getElementById("alertCountLabel"),
+      };
+
+      let latestData = null;
+      let draggingCPU = false;
+      let draggingMem = false;
+      let postTimer = null;
+      let hoverIdx = -1;
+      let plottedPoints = [];
+
+      function escapeHTML(str) {
+        const div = document.createElement("div");
+        div.textContent = str;
+        return div.innerHTML;
+      }
+
+      function paintSliderTrack(slider, color) {
+        const min = Number(slider.min) || 1;
+        const max = Number(slider.max) || 100;
+        const val = Number(slider.value) || 0;
+        const pct = Math.max(0, Math.min(100, ((val - min) / (max - min)) * 100));
+        slider.style.background = `linear-gradient(to right, ${color} 0%, ${color} ${pct}%, #E2E8F0 ${pct}%, #E2E8F0 100%)`;
+      }
+
+      function formatLogTimestamp(ts) {
+        if (!ts) return "--";
+        const d = new Date(ts);
+        if (Number.isNaN(d.getTime())) return ts;
+        return d.toLocaleTimeString([], { hour12: false });
+      }
+
+      function updateUI(data) {
+        latestData = data;
+
+        el.uptimeVal.textContent = data.uptime || "--";
+        el.statusPill.classList.remove("offline");
+        el.statusPill.classList.toggle("breach", Boolean(data.alert_active));
+        el.statusText.textContent = data.alert_active ? "THRESHOLD ALERT" : "NOMINAL";
+
+        // Full-Width Alert Banner
+        if (data.alert_active) {
+          el.alertBanner.classList.add("active");
+          el.alertBannerMsg.textContent = data.alert_message || "Threshold exceeded";
+        } else {
+          el.alertBanner.classList.remove("active");
+        }
+
+        // CPU Card
+        const cpuPct = Math.max(0, Math.min(100, Number(data.cpu) || 0));
+        const cpuThr = Number(data.cpu_threshold ?? 75);
+        const cpuBreach = Boolean(data.cpu_alert);
+        el.cpuReadout.textContent = cpuPct.toFixed(1) + "%";
+        el.cpuReadout.classList.toggle("breached", cpuBreach);
+        el.cpuCard.classList.toggle("breached", cpuBreach);
+        el.cpuBar.style.width = cpuPct.toFixed(1) + "%";
+        el.cpuBar.classList.toggle("breached", cpuBreach);
+        el.cpuTick.style.left = Math.max(0, Math.min(100, cpuThr)) + "%";
+        el.cpuLimitText.textContent = cpuThr.toFixed(0) + "%";
+        el.procsRunning.textContent = data.procs_running ?? 0;
+        el.procsBlocked.textContent = data.procs_blocked ?? 0;
+        el.blockedPill.classList.toggle("active", (data.procs_blocked || 0) > 0);
+
+        // Memory Card
+        const memPct = Math.max(0, Math.min(100, Number(data.mem_percent) || 0));
+        const memThr = Number(data.mem_threshold ?? 75);
+        const memBreach = Boolean(data.mem_alert);
+        el.memReadout.textContent = memPct.toFixed(1) + "%";
+        el.memReadout.classList.toggle("breached", memBreach);
+        el.memCard.classList.toggle("breached", memBreach);
+        el.memBar.style.width = memPct.toFixed(1) + "%";
+        el.memBar.classList.toggle("breached", memBreach);
+        el.memTick.style.left = Math.max(0, Math.min(100, memThr)) + "%";
+        el.memLimitText.textContent = memThr.toFixed(0) + "%";
+        el.memUsedMB.textContent = Math.round(data.mem_used_mb || 0) + " MB";
+        el.memTotalMB.textContent = Math.round(data.mem_total_mb || 0) + " MB";
+
+        // Threshold Sliders
+        if (!draggingCPU) {
+          el.cpuSlider.value = Math.round(cpuThr);
+          el.cpuSliderVal.textContent = Math.round(cpuThr) + "%";
+          paintSliderTrack(el.cpuSlider, "#EA580C");
+        }
+        if (!draggingMem) {
+          el.memSlider.value = Math.round(memThr);
+          el.memSliderVal.textContent = Math.round(memThr) + "%";
+          paintSliderTrack(el.memSlider, "#0284C7");
+        }
+
+        // Latest 5 Threshold Breaches Table
+        const alerts = Array.isArray(data.alerts) ? data.alerts : [];
+        const visibleCount = Math.min(5, alerts.length);
+        el.alertCountLabel.textContent = `Showing latest ${visibleCount} of ${alerts.length}`;
+
+        if (alerts.length === 0) {
+          el.alertsBody.innerHTML =
+            '<tr><td colspan="5" class="empty-cell">No threshold breaches logged yet. Use &ldquo;Demo Alert: 5%&rdquo; to test live alerting.</td></tr>';
+        } else {
+          const rows = [];
+          const start = Math.max(0, alerts.length - 5);
+          for (let i = alerts.length - 1; i >= start; i--) {
+            const a = alerts[i];
+            const metric = (a.metric || "ALERT").toUpperCase();
+            const badgeClass = metric === "CPU" ? "cpu" : metric === "MEM" ? "mem" : "other";
+            const measured = a.value ? `${Number(a.value).toFixed(1)}%` : "--";
+            const limit = a.threshold ? `${Number(a.threshold).toFixed(1)}%` : "--";
+            const shortTime = formatLogTimestamp(a.timestamp);
+            rows.push(
+              `<tr>
+                <td class="tabular" title="${escapeHTML(a.timestamp || "")}">${escapeHTML(shortTime)}</td>
+                <td><span class="res-badge ${badgeClass}">${escapeHTML(metric)}</span></td>
+                <td class="tabular" style="font-weight:600;">${escapeHTML(measured)}</td>
+                <td class="tabular">${escapeHTML(limit)}</td>
+                <td><span class="status-logged">Logged</span></td>
+              </tr>`
+            );
+          }
+          el.alertsBody.innerHTML = rows.join("");
+        }
+
+        drawChart();
+      }
+
+      function drawChart() {
+        const canvas = el.canvas;
+        const stage = canvas.parentElement;
+        const rect = stage.getBoundingClientRect();
+        const dpr = window.devicePixelRatio || 1;
+        const width = Math.max(280, Math.floor(rect.width));
+        const height = Math.max(150, Math.floor(rect.height));
+
+        if (canvas.width !== width * dpr || canvas.height !== height * dpr) {
+          canvas.width = width * dpr;
+          canvas.height = height * dpr;
+        }
+
+        const ctx = canvas.getContext("2d");
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+        ctx.clearRect(0, 0, width, height);
+
+        const pad = { top: 14, right: 16, bottom: 24, left: 44 };
+        const plotW = Math.max(40, width - pad.left - pad.right);
+        const plotH = Math.max(40, height - pad.top - pad.bottom);
+
+        // Horizontal Gridlines & Y-Axis Labels
+        ctx.font = '500 11px "JetBrains Mono", ui-monospace, monospace';
+        ctx.textAlign = "right";
+        ctx.textBaseline = "middle";
+        for (let pct = 0; pct <= 100; pct += 25) {
+          const y = pad.top + plotH - (pct / 100) * plotH;
+          ctx.strokeStyle = "#E2E8F0";
+          ctx.lineWidth = 1;
+          ctx.beginPath();
+          ctx.moveTo(pad.left, y);
+          ctx.lineTo(pad.left + plotW, y);
+          ctx.stroke();
+
+          ctx.fillStyle = "#64748B";
+          ctx.fillText(pct + "%", pad.left - 8, y);
+        }
+
+        const history = latestData && Array.isArray(latestData.history) ? latestData.history : [];
+        const cpuThr = latestData ? Number(latestData.cpu_threshold ?? 75) : 75;
+        const memThr = latestData ? Number(latestData.mem_threshold ?? 75) : 75;
+
+        // Dashed Threshold Lines
+        function drawDashedLimit(value, color, label, labelOffsetSide, rightShift) {
+          const clamped = Math.max(0, Math.min(100, value));
+          const y = pad.top + plotH - (clamped / 100) * plotH;
+          ctx.save();
+          ctx.setLineDash([5, 4]);
+          ctx.strokeStyle = color;
+          ctx.globalAlpha = 0.78;
+          ctx.lineWidth = 1.5;
+          ctx.beginPath();
+          ctx.moveTo(pad.left, y);
+          ctx.lineTo(pad.left + plotW, y);
+          ctx.stroke();
+          ctx.restore();
+
+          ctx.font = '600 10px "JetBrains Mono", ui-monospace, monospace';
+          ctx.fillStyle = color;
+          ctx.textAlign = "right";
+          ctx.textBaseline = labelOffsetSide < 0 ? "bottom" : "top";
+          ctx.fillText(label, pad.left + plotW - 4 - rightShift, y + labelOffsetSide * 3);
+        }
+
+        const sameOrClose = Math.abs(cpuThr - memThr) < 7;
+        drawDashedLimit(cpuThr, "#EA580C", `CPU ${cpuThr.toFixed(0)}%`, -1, 0);
+        drawDashedLimit(memThr, "#0284C7", `MEM ${memThr.toFixed(0)}%`, sameOrClose ? 1 : -1, 0);
+
+        if (history.length === 0) {
+          plottedPoints = [];
+          return;
+        }
+
+        // Fixed 60-Second Rolling Window
+        const totalSlots = 60;
+        const startSlot = Math.max(0, totalSlots - history.length);
+        plottedPoints = history.map((pt, i) => {
+          const slot = startSlot + i;
+          const x = pad.left + (slot / (totalSlots - 1)) * plotW;
+          const yCPU = pad.top + plotH - (Math.max(0, Math.min(100, Number(pt.cpu) || 0)) / 100) * plotH;
+          const yMem = pad.top + plotH - (Math.max(0, Math.min(100, Number(pt.mem) || 0)) / 100) * plotH;
+          return { x, yCPU, yMem, pt };
+        });
+
+        // X-Axis Time Ticks
+        ctx.font = '500 10px "JetBrains Mono", ui-monospace, monospace';
+        ctx.fillStyle = "#64748B";
+        ctx.textAlign = "center";
+        ctx.textBaseline = "top";
+        const indices = [0, Math.floor((plottedPoints.length - 1) / 2), plottedPoints.length - 1];
+        const usedIdx = new Set();
+        indices.forEach((idx) => {
+          if (idx >= 0 && idx < plottedPoints.length && !usedIdx.has(idx)) {
+            usedIdx.add(idx);
+            const p = plottedPoints[idx];
+            if (p.pt.label) {
+              const labelX = Math.max(pad.left + 24, Math.min(pad.left + plotW - 24, p.x));
+              ctx.fillText(p.pt.label, labelX, pad.top + plotH + 7);
+            }
+          }
+        });
+
+        // Smooth Anti-Aliased Curves (Midpoint Quadratic Bezier, no overshoot)
+        function drawSmoothSeries(getY, strokeColor, fillTop, fillBottom) {
+          if (plottedPoints.length === 1) {
+            ctx.fillStyle = strokeColor;
+            ctx.beginPath();
+            ctx.arc(plottedPoints[0].x, getY(plottedPoints[0]), 3.5, 0, Math.PI * 2);
+            ctx.fill();
+            return;
+          }
+
+          ctx.save();
+          ctx.beginPath();
+          ctx.moveTo(plottedPoints[0].x, getY(plottedPoints[0]));
+          for (let i = 1; i < plottedPoints.length - 1; i++) {
+            const pCurr = plottedPoints[i];
+            const pNext = plottedPoints[i + 1];
+            const midX = (pCurr.x + pNext.x) / 2;
+            const midY = (getY(pCurr) + getY(pNext)) / 2;
+            ctx.quadraticCurveTo(pCurr.x, getY(pCurr), midX, midY);
+          }
+          const last = plottedPoints[plottedPoints.length - 1];
+          ctx.lineTo(last.x, getY(last));
+
+          ctx.strokeStyle = strokeColor;
+          ctx.lineWidth = 2.25;
+          ctx.lineJoin = "round";
+          ctx.lineCap = "round";
+          ctx.stroke();
+
+          // Soft Gradient Area Fill
+          ctx.lineTo(last.x, pad.top + plotH);
+          ctx.lineTo(plottedPoints[0].x, pad.top + plotH);
+          ctx.closePath();
+          const grad = ctx.createLinearGradient(0, pad.top, 0, pad.top + plotH);
+          grad.addColorStop(0, fillTop);
+          grad.addColorStop(1, fillBottom);
+          ctx.fillStyle = grad;
+          ctx.fill();
+          ctx.restore();
+        }
+
+        drawSmoothSeries((p) => p.yMem, "#0284C7", "rgba(2, 132, 199, 0.14)", "rgba(2, 132, 199, 0.0)");
+        drawSmoothSeries((p) => p.yCPU, "#EA580C", "rgba(234, 88, 12, 0.16)", "rgba(234, 88, 12, 0.0)");
+
+        // Hover Crosshair & Active Dots
+        if (hoverIdx >= 0 && hoverIdx < plottedPoints.length) {
+          const hp = plottedPoints[hoverIdx];
+          ctx.strokeStyle = "#94A3B8";
+          ctx.lineWidth = 1;
+          ctx.beginPath();
+          ctx.moveTo(hp.x, pad.top);
+          ctx.lineTo(hp.x, pad.top + plotH);
+          ctx.stroke();
+
+          ctx.fillStyle = "#FFFFFF";
+          ctx.strokeStyle = "#0284C7";
+          ctx.lineWidth = 2;
+          ctx.beginPath();
+          ctx.arc(hp.x, hp.yMem, 4, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.stroke();
+
+          ctx.strokeStyle = "#EA580C";
+          ctx.beginPath();
+          ctx.arc(hp.x, hp.yCPU, 4, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.stroke();
+        }
+      }
+
+      // Interactive Hover Tooltip
+      el.canvas.addEventListener("mousemove", (e) => {
+        if (plottedPoints.length === 0) return;
+        const rect = el.canvas.getBoundingClientRect();
+        const mx = e.clientX - rect.left;
+        let bestIdx = -1;
+        let bestDist = Infinity;
+        for (let i = 0; i < plottedPoints.length; i++) {
+          const d = Math.abs(plottedPoints[i].x - mx);
+          if (d < bestDist) {
+            bestDist = d;
+            bestIdx = i;
+          }
+        }
+        if (bestIdx >= 0 && bestDist <= 22) {
+          hoverIdx = bestIdx;
+          const hp = plottedPoints[bestIdx];
+          el.tipTime.textContent = hp.pt.label || "--:--:--";
+          el.tipCPU.textContent = `CPU: ${Number(hp.pt.cpu).toFixed(1)}%`;
+          el.tipMem.textContent = `MEM: ${Number(hp.pt.mem).toFixed(1)}%`;
+          el.tooltip.style.display = "block";
+          const tipW = el.tooltip.offsetWidth || 120;
+          const tipX = Math.min(rect.width - tipW - 8, Math.max(8, hp.x + 12));
+          el.tooltip.style.left = tipX + "px";
+          el.tooltip.style.top = "12px";
+          drawChart();
+        } else if (hoverIdx !== -1) {
+          hoverIdx = -1;
+          el.tooltip.style.display = "none";
+          drawChart();
+        }
+      });
+
+      el.canvas.addEventListener("mouseleave", () => {
+        hoverIdx = -1;
+        el.tooltip.style.display = "none";
+        drawChart();
+      });
+
+      window.addEventListener("resize", drawChart);
+
+      // Threshold Persistence
+      async function postThresholds(cpu, mem) {
+        el.syncStatus.textContent = "Updating...";
+        try {
+          const res = await fetch("/api/thresholds", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ cpu, mem }),
+          });
+          if (!res.ok) throw new Error("HTTP " + res.status);
+          el.syncStatus.textContent = "Synced · /api/thresholds";
+          await fetchMetrics();
+        } catch (err) {
+          el.syncStatus.textContent = "Sync failed";
+        }
+      }
+
+      function scheduleSliderPost() {
+        clearTimeout(postTimer);
+        postTimer = setTimeout(() => {
+          postThresholds(Number(el.cpuSlider.value), Number(el.memSlider.value));
+        }, 120);
+      }
+
+      el.cpuSlider.addEventListener("input", () => {
+        draggingCPU = true;
+        el.cpuSliderVal.textContent = el.cpuSlider.value + "%";
+        paintSliderTrack(el.cpuSlider, "#EA580C");
+        scheduleSliderPost();
+      });
+      el.cpuSlider.addEventListener("change", () => {
+        draggingCPU = false;
+        postThresholds(Number(el.cpuSlider.value), Number(el.memSlider.value));
+      });
+
+      el.memSlider.addEventListener("input", () => {
+        draggingMem = true;
+        el.memSliderVal.textContent = el.memSlider.value + "%";
+        paintSliderTrack(el.memSlider, "#0284C7");
+        scheduleSliderPost();
+      });
+      el.memSlider.addEventListener("change", () => {
+        draggingMem = false;
+        postThresholds(Number(el.cpuSlider.value), Number(el.memSlider.value));
+      });
+
+      el.btnDemoAlert.addEventListener("click", () => {
+        draggingCPU = false;
+        draggingMem = false;
+        el.cpuSlider.value = 5;
+        el.memSlider.value = 5;
+        el.cpuSliderVal.textContent = "5%";
+        el.memSliderVal.textContent = "5%";
+        paintSliderTrack(el.cpuSlider, "#EA580C");
+        paintSliderTrack(el.memSlider, "#0284C7");
+        postThresholds(5, 5);
+      });
+
+      el.btnResetThr.addEventListener("click", () => {
+        draggingCPU = false;
+        draggingMem = false;
+        el.cpuSlider.value = 75;
+        el.memSlider.value = 75;
+        el.cpuSliderVal.textContent = "75%";
+        el.memSliderVal.textContent = "75%";
+        paintSliderTrack(el.cpuSlider, "#EA580C");
+        paintSliderTrack(el.memSlider, "#0284C7");
+        postThresholds(75, 75);
+      });
+
+      async function fetchMetrics() {
+        try {
+          const res = await fetch("/api/metrics", { cache: "no-store" });
+          if (!res.ok) throw new Error("HTTP " + res.status);
+          const data = await res.json();
+          updateUI(data);
+        } catch (err) {
+          el.statusPill.classList.remove("breach");
+          el.statusPill.classList.add("offline");
+          el.statusText.textContent = "OFFLINE";
+        }
+      }
+
+      paintSliderTrack(el.cpuSlider, "#EA580C");
+      paintSliderTrack(el.memSlider, "#0284C7");
+      fetchMetrics();
+      setInterval(fetchMetrics, 1000);
+    })();
+  </script>
+</body>
+</html>

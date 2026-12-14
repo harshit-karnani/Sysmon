@@ -1,0 +1,6 @@
+# Compiled binary
+sysmon
+*.exe
+
+# Runtime alert log
+alerts.log
